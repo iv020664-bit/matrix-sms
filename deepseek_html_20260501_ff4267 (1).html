@@ -1,0 +1,483 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+    <title>Matrix SMS Panel | Admin & User Dashboard</title>
+    <!-- Tailwind CSS + Fontawesome + Google Fonts -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400;14..32,500;14..32,600;14..32,700&display=swap" rel="stylesheet">
+    <style>
+        * { font-family: 'Inter', sans-serif; }
+        body { background: #f1f5f9; }
+        .sidebar-item.active {
+            background: linear-gradient(135deg, #3b82f6, #2563eb);
+            color: white;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.05);
+        }
+        .sidebar-item:hover:not(.active) {
+            background-color: #e2e8f0;
+        }
+        .card-hover {
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+        .card-hover:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 12px 20px rgba(0,0,0,0.08);
+        }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #e2e8f0; border-radius: 10px; }
+        ::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 10px; }
+    </style>
+</head>
+<body class="antialiased">
+
+<div id="app" class="min-h-screen"></div>
+
+<script>
+    // ---------- MOCK PERSISTENCE (localStorage) ----------
+    const STORAGE_KEYS = {
+        USERS: 'matrix_users',
+        REQUESTS: 'matrix_reg_requests'
+    };
+
+    // Initialize default admin + demo regular user (approved)
+    function initDatabase() {
+        if (!localStorage.getItem(STORAGE_KEYS.USERS)) {
+            const defaultUsers = [
+                { id: 'u1', username: 'admin', password: 'admin123', name: 'Administrator', email: 'admin@matrix.com', country: 'Global', teamId: 'ADMIN001', isAdmin: true, isApproved: true, number: '+1234567890' },
+                { id: 'u2', username: 'demo_user', password: 'demo123', name: 'Demo User', email: 'demo@matrix.com', country: 'USA', teamId: 'DEMO01', isAdmin: false, isApproved: true, number: '+1987654321' }
+            ];
+            localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(defaultUsers));
+        }
+        if (!localStorage.getItem(STORAGE_KEYS.REQUESTS)) {
+            localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify([]));
+        }
+    }
+    initDatabase();
+
+    // helpers
+    function getUsers() { return JSON.parse(localStorage.getItem(STORAGE_KEYS.USERS)); }
+    function saveUsers(users) { localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(users)); }
+    function getRequests() { return JSON.parse(localStorage.getItem(STORAGE_KEYS.REQUESTS)); }
+    function saveRequests(requests) { localStorage.setItem(STORAGE_KEYS.REQUESTS, JSON.stringify(requests)); }
+
+    // Global app state
+    let currentUser = null;         // logged user object
+    let activeMenu = 'dashboard';   // which section is active
+    let tempCaptcha = '';           // for login captcha
+    let regCaptcha = '';            // for registration captcha
+
+    // Helper: generate random captcha
+    function generateCaptcha(type = 'login') {
+        const num = Math.floor(1000 + Math.random() * 9000);
+        const captchaStr = num.toString();
+        if (type === 'login') tempCaptcha = captchaStr;
+        else regCaptcha = captchaStr;
+        return captchaStr;
+    }
+
+    // Routing & render main view
+    function render() {
+        const app = document.getElementById('app');
+        if (!currentUser) {
+            app.innerHTML = renderLoginRegisterPage();
+            attachLoginRegisterEvents();
+        } else {
+            app.innerHTML = renderDashboardLayout();
+            attachDashboardEvents();
+            loadDashboardContent();   // load default dashboard or active menu
+        }
+    }
+
+    // ========================= LOGIN & REGISTER PAGE =========================
+    function renderLoginRegisterPage() {
+        const captchaValue = generateCaptcha('login');
+        return `
+        <div class="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-800 to-blue-800 flex items-center justify-center p-4">
+            <div class="w-full max-w-5xl bg-white/10 backdrop-blur-lg rounded-2xl shadow-2xl overflow-hidden">
+                <div class="grid md:grid-cols-2">
+                    <!-- Left Login Panel -->
+                    <div class="p-8 text-white bg-black/20 backdrop-blur-sm">
+                        <div class="flex items-center gap-3 mb-8">
+                            <i class="fas fa-envelope-open-text text-3xl"></i>
+                            <h1 class="text-3xl font-bold">Matrix SMS</h1>
+                        </div>
+                        <h2 class="text-xl font-semibold mb-6">We'll come to Matrix SMS</h2>
+                        <div id="loginErrorMsg" class="text-red-300 text-sm mb-3 hidden"></div>
+                        <div class="space-y-4">
+                            <div><input type="text" id="loginUsername" placeholder="Username" class="w-full px-4 py-3 rounded-lg bg-white/20 border border-white/30 text-white placeholder-gray-200 focus:outline-none focus:ring-2 focus:ring-white"></div>
+                            <div><input type="password" id="loginPassword" placeholder="Password" class="w-full px-4 py-3 rounded-lg bg-white/20 border border-white/30 text-white placeholder-gray-200 focus:outline-none focus:ring-2 focus:ring-white"></div>
+                            <div class="flex items-center gap-3">
+                                <input type="text" id="captchaInput" placeholder="Enter Captcha" class="flex-1 px-4 py-3 rounded-lg bg-white/20 border border-white/30 text-white placeholder-gray-200">
+                                <span class="bg-gray-800 px-4 py-3 rounded-lg font-mono text-xl tracking-wider select-none">${captchaValue}</span>
+                            </div>
+                            <button id="loginBtn" class="w-full bg-cyan-500 hover:bg-cyan-600 transition py-3 rounded-lg font-bold text-white">Login</button>
+                        </div>
+                        <div class="mt-6 text-center">
+                            <button id="showRegisterBtn" class="text-indigo-200 hover:text-white underline">Don't have an account? Register</button>
+                        </div>
+                    </div>
+                    <!-- Right Info -->
+                    <div class="p-8 bg-white/10 flex flex-col justify-center items-center text-center">
+                        <i class="fas fa-comment-dots text-7xl text-indigo-300 mb-4"></i>
+                        <p class="text-white text-lg">Bulk SMS • Smart Routing • Real-time Stats</p>
+                        <div class="mt-6 text-white/70 text-sm">Secure platform with instant approval workflow</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        `;
+    }
+
+    function attachLoginRegisterEvents() {
+        document.getElementById('showRegisterBtn')?.addEventListener('click', () => {
+            document.getElementById('app').innerHTML = renderRegistrationPage();
+            attachRegistrationEvents();
+        });
+        document.getElementById('loginBtn')?.addEventListener('click', () => handleLogin());
+    }
+
+    // Registration 2nd page (with email and captcha, removed interest questions)
+    function renderRegistrationPage() {
+        const captchaValue = generateCaptcha('register');
+        return `
+        <div class="min-h-screen bg-gradient-to-br from-indigo-900 via-purple-800 to-blue-800 flex items-center justify-center p-4">
+            <div class="w-full max-w-2xl bg-white rounded-2xl shadow-2xl p-8">
+                <div class="flex justify-between items-center mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800"><i class="fas fa-user-plus text-indigo-600 mr-2"></i> Registration Request</h2>
+                    <button id="backToLoginReg" class="text-indigo-600 hover:underline"><i class="fas fa-arrow-left"></i> Back to Login</button>
+                </div>
+                <div class="space-y-4">
+                    <div><input type="text" id="regName" placeholder="Full Name" class="w-full p-3 border rounded-lg focus:ring-2 focus:ring-indigo-400"></div>
+                    <div><input type="text" id="regUsername" placeholder="Username" class="w-full p-3 border rounded-lg"></div>
+                    <div><input type="email" id="regEmail" placeholder="Email Address" class="w-full p-3 border rounded-lg"></div>
+                    <div><input type="password" id="regPassword" placeholder="Password" class="w-full p-3 border rounded-lg"></div>
+                    <div><input type="text" id="regYouAre" placeholder="You are [e.g., Reseller, Agency]" class="w-full p-3 border rounded-lg"></div>
+                    <div><input type="text" id="regCountry" placeholder="Country" class="w-full p-3 border rounded-lg"></div>
+                    <!-- Captcha Section -->
+                    <div class="flex items-center gap-3">
+                        <input type="text" id="regCaptchaInput" placeholder="Enter Captcha" class="flex-1 p-3 border rounded-lg">
+                        <span class="bg-gray-200 px-4 py-3 rounded-lg font-mono text-xl tracking-wider select-none">${captchaValue}</span>
+                    </div>
+                    <div class="flex gap-4 pt-2">
+                        <button id="leaveRegBtn" class="flex-1 bg-gray-300 hover:bg-gray-400 py-2 rounded-lg">Leave</button>
+                        <button id="submitRegBtn" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-lg font-semibold">Register</button>
+                    </div>
+                    <div id="regMessage" class="text-sm text-center mt-2"></div>
+                </div>
+            </div>
+        </div>`;
+    }
+
+    function attachRegistrationEvents() {
+        document.getElementById('backToLoginReg')?.addEventListener('click', () => render());
+        document.getElementById('leaveRegBtn')?.addEventListener('click', () => render());
+        document.getElementById('submitRegBtn')?.addEventListener('click', () => {
+            const name = document.getElementById('regName').value.trim();
+            const username = document.getElementById('regUsername').value.trim();
+            const email = document.getElementById('regEmail').value.trim();
+            const password = document.getElementById('regPassword').value.trim();
+            const youAre = document.getElementById('regYouAre').value.trim();
+            const country = document.getElementById('regCountry').value.trim();
+            const captchaInput = document.getElementById('regCaptchaInput').value.trim();
+
+            if (!name || !username || !email || !password || !country) {
+                showRegMsg('All required fields (Name, Username, Email, Password, Country) must be filled.', 'red');
+                return;
+            }
+            if (!email.includes('@') || !email.includes('.')) {
+                showRegMsg('Please enter a valid email address.', 'red');
+                return;
+            }
+            if (captchaInput !== regCaptcha) {
+                showRegMsg('Invalid captcha. Please try again.', 'red');
+                // regenerate captcha and re-render registration
+                document.getElementById('app').innerHTML = renderRegistrationPage();
+                attachRegistrationEvents();
+                return;
+            }
+
+            const users = getUsers();
+            if (users.find(u => u.username === username)) {
+                showRegMsg('Username already exists!', 'red');
+                return;
+            }
+            const requests = getRequests();
+            if (requests.find(r => r.username === username && r.status === 'pending')) {
+                showRegMsg('A pending request already exists for this username. Please wait for admin approval.', 'orange');
+                return;
+            }
+            const newRequest = {
+                id: Date.now().toString(),
+                name, username, email, password, youAre, country,
+                status: 'pending',   // pending / approved / rejected
+                createdAt: new Date().toISOString()
+            };
+            requests.push(newRequest);
+            saveRequests(requests);
+            showRegMsg('✅ Your registration request has been sent to Admin. You will be able to login after approval.', 'green');
+            setTimeout(() => render(), 2500);
+        });
+        function showRegMsg(msg, color) {
+            const el = document.getElementById('regMessage');
+            el.innerText = msg;
+            el.className = `text-sm text-center mt-2 font-medium text-${color}-600`;
+        }
+    }
+
+    async function handleLogin() {
+        const username = document.getElementById('loginUsername').value.trim();
+        const password = document.getElementById('loginPassword').value.trim();
+        const captchaInput = document.getElementById('captchaInput').value.trim();
+        if (captchaInput !== tempCaptcha) {
+            showLoginError('Invalid Captcha');
+            generateCaptcha('login'); render(); return;
+        }
+        const users = getUsers();
+        const user = users.find(u => u.username === username && u.password === password);
+        if (!user) {
+            // check if there is pending/rejected request for this username
+            const requests = getRequests();
+            const pendingReq = requests.find(r => r.username === username && r.status === 'pending');
+            const rejectedReq = requests.find(r => r.username === username && r.status === 'rejected');
+            if (pendingReq) {
+                showLoginError('⏳ Your request is pending admin approval.');
+            } else if (rejectedReq) {
+                showLoginError('❌ Your request has been rejected by admin. Contact support.');
+            } else {
+                showLoginError('Invalid username or password');
+            }
+            generateCaptcha('login'); render(); return;
+        }
+        if (!user.isApproved) {
+            showLoginError('Account not approved. Please contact admin.');
+            generateCaptcha('login'); render(); return;
+        }
+        currentUser = user;
+        activeMenu = 'dashboard';
+        render();
+    }
+
+    function showLoginError(msg) {
+        const errDiv = document.getElementById('loginErrorMsg');
+        if (errDiv) { errDiv.innerText = msg; errDiv.classList.remove('hidden'); }
+        setTimeout(() => { if(errDiv) errDiv.classList.add('hidden'); }, 2000);
+    }
+
+    // ======================= DASHBOARD LAYOUT =======================
+    function renderDashboardLayout() {
+        const isAdmin = currentUser.isAdmin === true;
+        return `
+        <div class="flex h-screen bg-gray-100 overflow-hidden">
+            <!-- LEFT SIDEBAR (3 lines concept + menu functions) -->
+            <div class="w-72 bg-white shadow-xl z-10 flex flex-col overflow-y-auto">
+                <div class="p-5 border-b flex items-center gap-3">
+                    <i class="fas fa-comment-dots text-2xl text-indigo-600"></i>
+                    <span class="font-bold text-xl text-gray-800">Matrix SMS</span>
+                    <span class="text-xs bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">Panel</span>
+                </div>
+                <div class="flex-1 py-6">
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'dashboard' ? 'active' : ''}" data-menu="dashboard">
+                        <i class="fas fa-tachometer-alt w-6"></i><span class="ml-3">Dashboard</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'smsNumbers' ? 'active' : ''}" data-menu="smsNumbers">
+                        <i class="fas fa-mobile-alt w-6"></i><span class="ml-3">SMS Numbers</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'smsRanges' ? 'active' : ''}" data-menu="smsRanges">
+                        <i class="fas fa-chart-line w-6"></i><span class="ml-3">SMS Ranges</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'ratecard' ? 'active' : ''}" data-menu="ratecard">
+                        <i class="fas fa-dollar-sign w-6"></i><span class="ml-3">SMS Ratecard</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'bulkAllocation' ? 'active' : ''}" data-menu="bulkAllocation">
+                        <i class="fas fa-layer-group w-6"></i><span class="ml-3">Bulk Allocation</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'selfAllocation' ? 'active' : ''}" data-menu="selfAllocation">
+                        <i class="fas fa-user-check w-6"></i><span class="ml-3">Self Allocation</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'testPanel' ? 'active' : ''}" data-menu="testPanel">
+                        <i class="fas fa-flask w-6"></i><span class="ml-3">SMS Test Panel</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'clients' ? 'active' : ''}" data-menu="clients">
+                        <i class="fas fa-users w-6"></i><span class="ml-3">Clients</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'reportStats' ? 'active' : ''}" data-menu="reportStats">
+                        <i class="fas fa-chart-bar w-6"></i><span class="ml-3">SMS Report & Stats</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'creditNotes' ? 'active' : ''}" data-menu="creditNotes">
+                        <i class="fas fa-file-invoice w-6"></i><span class="ml-3">Credit Notes</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'paymentRequests' ? 'active' : ''}" data-menu="paymentRequests">
+                        <i class="fas fa-hand-holding-usd w-6"></i><span class="ml-3">Payment Requests</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'statements' ? 'active' : ''}" data-menu="statements">
+                        <i class="fas fa-receipt w-6"></i><span class="ml-3">Statements</span>
+                    </div>
+                    <div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition ${activeMenu === 'crapi' ? 'active' : ''}" data-menu="crapi">
+                        <i class="fas fa-key w-6"></i><span class="ml-3">CR API</span>
+                    </div>
+                    ${isAdmin ? `<div class="sidebar-item cursor-pointer flex items-center px-6 py-3 text-gray-700 hover:bg-gray-100 transition" data-menu="adminRequests"><i class="fas fa-tasks w-6"></i><span class="ml-3">Admin Approvals</span></div>` : ''}
+                </div>
+                <div class="p-4 border-t text-xs text-gray-500"><i class="fas fa-shield-alt"></i> Secure Session: ${currentUser.username}</div>
+            </div>
+            
+            <!-- MAIN CONTENT + RIGHT SIDEBAR (profile, change details) -->
+            <div class="flex-1 flex flex-col overflow-hidden">
+                <div class="bg-white shadow-sm px-6 py-3 flex justify-between items-center">
+                    <h2 class="font-semibold text-lg text-gray-700"><i class="fas fa-th-large mr-2"></i>Matrix Panel</h2>
+                    <div class="flex items-center gap-4">
+                        <span class="text-sm"><i class="far fa-bell"></i> Hi, ${currentUser.name || currentUser.username}!</span>
+                        <button id="logoutBtn" class="bg-red-500 text-white px-3 py-1 rounded text-sm hover:bg-red-600"><i class="fas fa-sign-out-alt"></i> Logout</button>
+                    </div>
+                </div>
+                <div class="flex-1 overflow-y-auto p-6 flex gap-6">
+                    <!-- dynamic main container -->
+                    <div id="dynamicMainContent" class="flex-1 bg-white rounded-xl shadow-md p-5 overflow-auto"></div>
+                    <!-- RIGHT THREE-LINE PANEL (Change Details & Password) -->
+                    <div class="w-80 bg-white rounded-xl shadow-md p-5 space-y-6 h-fit">
+                        <div class="flex items-center gap-2 border-b pb-2"><i class="fas fa-bars text-gray-500"></i><h3 class="font-bold">Change your details</h3></div>
+                        <div><input type="text" id="editUsername" placeholder="Username" value="${currentUser.username || ''}" class="w-full border p-2 rounded"></div>
+                        <div><input type="text" id="editNumber" placeholder="Number" value="${currentUser.number || ''}" class="w-full border p-2 rounded"></div>
+                        <div><input type="email" id="editEmail" placeholder="Email" value="${currentUser.email || ''}" class="w-full border p-2 rounded"></div>
+                        <div><input type="text" id="editCountry" placeholder="Country" value="${currentUser.country || ''}" class="w-full border p-2 rounded"></div>
+                        <div><input type="text" id="editTeamId" placeholder="Team ID" value="${currentUser.teamId || ''}" class="w-full border p-2 rounded"></div>
+                        <button id="saveDetailsBtn" class="w-full bg-indigo-600 text-white py-2 rounded-md hover:bg-indigo-700">Change</button>
+                        <div class="border-t my-2"></div>
+                        <div class="font-semibold">Change Password</div>
+                        <input type="password" id="oldPass" placeholder="Correct password" class="w-full border p-2 rounded">
+                        <input type="password" id="newPass" placeholder="New Password" class="w-full border p-2 rounded">
+                        <input type="password" id="confirmPass" placeholder="Confirm password" class="w-full border p-2 rounded">
+                        <button id="changePassBtn" class="w-full bg-gray-700 text-white py-2 rounded-md">Change</button>
+                        <div id="rightSideMsg" class="text-xs text-center text-green-600"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        `;
+    }
+
+    function loadDashboardContent() {
+        const container = document.getElementById('dynamicMainContent');
+        if (!container) return;
+        if (activeMenu === 'dashboard') renderDashboardHome(container);
+        else if (activeMenu === 'smsNumbers') container.innerHTML = `<div class="text-center p-10"><i class="fas fa-times-circle text-4xl text-gray-400"></i><p class="mt-2 text-gray-500">No number available</p></div>`;
+        else if (activeMenu === 'smsRanges') container.innerHTML = `<div class="p-4">📊 SMS Ranges Manager (Demo: range details will appear here)</div>`;
+        else if (activeMenu === 'ratecard') container.innerHTML = `<div class="p-4">💰 Ratecard: Standard rates: 0.005/sms, premium routes available.</div>`;
+        else if (activeMenu === 'bulkAllocation') container.innerHTML = `<div class="p-4">📦 Bulk Allocation: Feature for assigning number pools.</div>`;
+        else if (activeMenu === 'selfAllocation') container.innerHTML = `<div class="p-4">🔄 Self Allocation: dynamic number assignment dashboard.</div>`;
+        else if (activeMenu === 'testPanel') container.innerHTML = `<div class="text-center p-10"><i class="fas fa-flask"></i><h3>Welcome to Test Panel</h3><p class="text-gray-500">No number available for testing SMS.</p></div>`;
+        else if (activeMenu === 'clients') renderClientsPanel(container);
+        else if (activeMenu === 'reportStats') renderReportStatsTable(container, 'SMS Report');
+        else if (activeMenu === 'creditNotes') renderDataTable(container, 'Credit Notes', 'credit');
+        else if (activeMenu === 'paymentRequests') renderDataTable(container, 'Payment Requests', 'payment');
+        else if (activeMenu === 'statements') renderDataTable(container, 'Statements', 'statement');
+        else if (activeMenu === 'crapi') renderCRApi(container);
+        else if (activeMenu === 'adminRequests' && currentUser.isAdmin) renderAdminApprovalPanel(container);
+        else renderDashboardHome(container);
+    }
+
+    function renderDashboardHome(container) {
+        container.innerHTML = `
+            <div><span class="text-2xl font-bold">Dashboard</span> <span class="text-gray-500">Welcome back, ${currentUser.name}!</span></div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-5 mt-6">
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">Credit Notes</div><div class="text-2xl font-bold">0</div><div class="text-xs">Processing</div></div>
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">Paid</div><div class="text-2xl font-bold text-green-600">0</div></div>
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">SMS Today</div><div class="text-xl font-bold">0</div></div>
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">This Week</div><div class="text-xl font-bold">0</div></div>
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">Last 30 Days</div><div>0</div><div class="text-gray-500">New Ranges: 0</div></div>
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">New Users</div><div>0</div></div>
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">Est. Revenue Today</div><div class="font-bold">$0</div></div>
+                <div class="bg-gray-50 p-4 rounded-xl shadow-sm"><div class="text-gray-500">Est. Revenue This Week</div><div class="font-bold">$0</div></div>
+            </div>
+            <div class="mt-6 text-sm text-gray-400">*Simulated metrics — all stats are placeholder</div>
+        `;
+    }
+
+    // Clients panel: total users (add/delete)
+    function renderClientsPanel(container) {
+        const users = getUsers();
+        const isAdmin = currentUser.isAdmin;
+        container.innerHTML = `
+            <div class="flex justify-between items-center"><h2 class="text-xl font-bold">Clients · Total Users: ${users.length}</h2>${isAdmin ? `<button id="addUserBtnCli" class="bg-green-600 text-white px-3 py-1 rounded"><i class="fas fa-plus"></i> Add</button>` : ''}</div>
+            <div class="mt-4 overflow-x-auto"><table class="min-w-full bg-white border"><thead><tr class="bg-gray-100"><th>Username</th><th>Name</th><th>Email</th><th>Country</th><th>Status</th>${isAdmin ? '<th>Action</th>' : ''} </tr></thead><tbody>${users.map(u => `<tr><td>${u.username}</td><td>${u.name}</td><td>${u.email || '-'}</td><td>${u.country}</td><td>${u.isApproved ? 'Approved' : 'Pending'}</td>${isAdmin ? `<td><button class="delUserBtn text-red-600" data-id="${u.id}"><i class="fas fa-trash"></i> Delete</button></td>` : ''}</tr>`).join('')}</tbody></table></div>
+        `;
+        if (isAdmin) {
+            document.getElementById('addUserBtnCli')?.addEventListener('click', () => {
+                const newName = prompt('Enter full name');
+                const newUser = prompt('Username');
+                const newEmail = prompt('Email');
+                const pwd = prompt('Password');
+                if(newUser && pwd && newEmail) {
+                    const all = getUsers();
+                    if(all.find(u=>u.username === newUser)) alert('Username exists');
+                    else { all.push({ id: Date.now().toString(), username: newUser, password: pwd, name: newName, email: newEmail, country: 'N/A', isAdmin: false, isApproved: true, number: '' }); saveUsers(all); renderClientsPanel(container); }
+                } else alert('All fields required');
+            });
+            document.querySelectorAll('.delUserBtn').forEach(btn => btn.addEventListener('click', (e) => {
+                const id = btn.getAttribute('data-id');
+                let all = getUsers();
+                if (all.find(u=> u.id === id && u.isAdmin)) alert('Cannot delete admin');
+                else { all = all.filter(u=> u.id !== id); saveUsers(all); renderClientsPanel(container); }
+            }));
+        }
+    }
+
+    function renderDataTable(container, title, type) {
+        const sampleData = [{date:'2025-04-01', for:'SMS Service', term:'Net 15', currency:'USD', payout:'$125.00', due:'2025-04-16'},{date:'2025-03-28', for:'Bulk Credit', term:'Net 30', currency:'USD', payout:'$340.00', due:'2025-04-27'}];
+        container.innerHTML = `
+            <div><h2 class="text-xl font-bold">${title}</h2><div class="flex gap-2 mt-2"><input type="date" id="sDate" class="border p-1"><input type="date" id="eDate" class="border p-1"><button id="filterReportBtn" class="bg-blue-500 text-white px-2 rounded">Show Report</button></div>
+            <div class="mt-3 flex gap-2 flex-wrap"><button id="copyTable" class="bg-gray-200 px-2 py-1 rounded">Copy</button><button id="csvExport" class="bg-gray-200 px-2 py-1 rounded">CSV</button><button id="excelExport" class="bg-gray-200 px-2 py-1 rounded">Excel</button><button id="pdfPrint" class="bg-gray-200 px-2 py-1 rounded">PDF/Print</button><input type="text" id="searchInput" placeholder="Search..." class="border p-1"></div>
+            <div class="overflow-x-auto mt-3"><table id="dataTable" class="min-w-full border"><thead><tr><th>DATE</th><th>FOR</th><th>TERM</th><th>CURRENCY</th><th>PAYOUT</th><th>DUE DATE</th><th>DOWNLOAD</th></tr></thead><tbody>${sampleData.map(r => `<tr><td>${r.date}</td><td>${r.for}</td><td>${r.term}</td><td>${r.currency}</td><td>${r.payout}</td><td>${r.due}</td><td><button class="text-blue-500">📎</button></td></tr>`).join('')}</tbody></table></div><div>Show 25 entries</div>`;
+        attachTableUtils();
+    }
+
+    function attachTableUtils() {
+        document.getElementById('copyTable')?.addEventListener('click',()=>{alert('Copy simulation: table copied');});
+        document.getElementById('csvExport')?.addEventListener('click',()=>{alert('CSV exported demo');});
+        document.getElementById('excelExport')?.addEventListener('click',()=>{alert('Excel export demo');});
+        document.getElementById('pdfPrint')?.addEventListener('click',()=>{window.print();});
+        const search = document.getElementById('searchInput');
+        if(search) search.addEventListener('input',(e)=>{ const val=e.target.value.toLowerCase(); document.querySelectorAll('#dataTable tbody tr').forEach(row=>{row.style.display=row.innerText.toLowerCase().includes(val)?'':'none';});});
+    }
+    function renderReportStatsTable(container){ renderDataTable(container,'SMS Report & Stats','report');}
+    function renderCRApi(container){
+        container.innerHTML=`<div><h2 class="font-bold">CR API Credentials</h2><p>Your API Token: demo_token_${Math.floor(Math.random()*9999)}</p><p>Base URL: http://147.135.212.197/crapl/st/viewstats</p><div class="mt-4 border p-3"><h3>API Playground</h3><input placeholder="Date Start YYYY-MM-DD HH:II:SS" class="border p-1 m-1"><input placeholder="Date End" class="border p-1 m-1"><input placeholder="Filter Number" class="border p-1 m-1"><button class="bg-black text-white p-1">Preview</button><div class="mt-2 text-gray-500">Response preview will appear</div></div></div>`;
+    }
+    function renderAdminApprovalPanel(container){
+        const requests = getRequests().filter(r => r.status === 'pending');
+        container.innerHTML = `<h2 class="text-xl font-bold">Pending Registration Requests</h2>${requests.length===0?'<p class="text-gray-500">No pending requests.</p>':requests.map(req=>`<div class="border p-3 my-2 rounded"><p><strong>${req.name}</strong> (@${req.username}) | Email: ${req.email} | Country: ${req.country}</p><p>Role mention: ${req.youAre || 'N/A'}</p><button class="approveReq bg-green-600 text-white px-3 py-1 mr-2" data-id="${req.id}">Approve</button><button class="rejectReq bg-red-600 text-white px-3 py-1" data-id="${req.id}">Reject</button></div>`).join('')}`;
+        document.querySelectorAll('.approveReq').forEach(btn=>btn.addEventListener('click',(e)=>{ const id=btn.getAttribute('data-id'); let reqs=getRequests(); const req=reqs.find(r=>r.id===id); if(req){ req.status='approved'; const users=getUsers(); if(!users.find(u=>u.username===req.username)){ users.push({ id:Date.now().toString(), username:req.username, password:req.password, name:req.name, email:req.email, country:req.country, number:'', teamId:'', isAdmin:false, isApproved:true }); saveUsers(users); } saveRequests(reqs.filter(r=>r.id!==id)); renderAdminApprovalPanel(container); alert(`User ${req.username} approved.`);} }));
+        document.querySelectorAll('.rejectReq').forEach(btn=>btn.addEventListener('click',(e)=>{ const id=btn.getAttribute('data-id'); let reqs=getRequests(); const req=reqs.find(r=>r.id===id); if(req){ req.status='rejected'; saveRequests(reqs); renderAdminApprovalPanel(container); alert(`Request rejected.`);} }));
+    }
+
+    function attachDashboardEvents(){
+        document.querySelectorAll('.sidebar-item').forEach(el=>{
+            el.addEventListener('click',()=>{activeMenu = el.getAttribute('data-menu'); render();});
+        });
+        document.getElementById('logoutBtn')?.addEventListener('click',()=>{currentUser=null;render();});
+        document.getElementById('saveDetailsBtn')?.addEventListener('click',()=>{
+            currentUser.username = document.getElementById('editUsername').value;
+            currentUser.number = document.getElementById('editNumber').value;
+            currentUser.email = document.getElementById('editEmail').value;
+            currentUser.country = document.getElementById('editCountry').value;
+            currentUser.teamId = document.getElementById('editTeamId').value;
+            const all = getUsers().map(u=> u.id===currentUser.id?currentUser:u);
+            saveUsers(all);
+            document.getElementById('rightSideMsg').innerText='Details updated!';
+            setTimeout(()=>document.getElementById('rightSideMsg').innerText='',1500);
+        });
+        document.getElementById('changePassBtn')?.addEventListener('click',()=>{
+            const old = document.getElementById('oldPass').value;
+            const newP = document.getElementById('newPass').value;
+            const confirm = document.getElementById('confirmPass').value;
+            if(old !== currentUser.password) alert('Wrong current password');
+            else if(newP !== confirm) alert('Passwords mismatch');
+            else { currentUser.password = newP; const all = getUsers().map(u=> u.id===currentUser.id?currentUser:u); saveUsers(all); alert('Password changed'); }
+        });
+    }
+    render();
+</script>
+</body>
+</html>
